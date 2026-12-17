@@ -1,0 +1,401 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>社内文書検索 AI — システムアーキテクチャ</title>
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: "Hiragino Kaku Gothic ProN", "Noto Sans JP", -apple-system, sans-serif;
+      background: #0f1117;
+      color: #e2e8f0;
+      min-height: 100vh;
+      padding: 40px 24px;
+    }
+    .header {
+      max-width: 1100px;
+      margin: 0 auto 48px;
+      border-bottom: 1px solid #2d3748;
+      padding-bottom: 24px;
+    }
+    .header h1 {
+      font-size: 26px;
+      font-weight: 700;
+      color: #f7fafc;
+      margin-bottom: 8px;
+    }
+    .header p {
+      font-size: 14px;
+      color: #718096;
+    }
+    .badge {
+      display: inline-block;
+      background: #2d3748;
+      border: 1px solid #4a5568;
+      border-radius: 6px;
+      padding: 2px 10px;
+      font-size: 12px;
+      color: #90cdf4;
+      margin-left: 12px;
+      vertical-align: middle;
+    }
+    .section {
+      max-width: 1100px;
+      margin: 0 auto 48px;
+    }
+    .section h2 {
+      font-size: 16px;
+      font-weight: 600;
+      color: #90cdf4;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      margin-bottom: 20px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .section h2::before {
+      content: '';
+      display: block;
+      width: 4px;
+      height: 18px;
+      background: #4299e1;
+      border-radius: 2px;
+    }
+    .diagram-box {
+      background: #1a202c;
+      border: 1px solid #2d3748;
+      border-radius: 12px;
+      padding: 32px 24px;
+      overflow-x: auto;
+    }
+    .diagram-box .mermaid {
+      display: flex;
+      justify-content: center;
+    }
+    .info-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+      gap: 16px;
+    }
+    .info-card {
+      background: #1a202c;
+      border: 1px solid #2d3748;
+      border-radius: 10px;
+      padding: 20px 24px;
+    }
+    .info-card h3 {
+      font-size: 14px;
+      font-weight: 600;
+      color: #e2e8f0;
+      margin-bottom: 12px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .info-card ul {
+      list-style: none;
+      font-size: 13px;
+      color: #a0aec0;
+      line-height: 2;
+    }
+    .info-card ul li::before {
+      content: '→ ';
+      color: #4299e1;
+    }
+    .tag {
+      display: inline-block;
+      border-radius: 4px;
+      padding: 1px 8px;
+      font-size: 11px;
+      font-weight: 600;
+      margin-left: 6px;
+    }
+    .tag-green  { background: #1c4532; color: #68d391; border: 1px solid #276749; }
+    .tag-blue   { background: #1a365d; color: #90cdf4; border: 1px solid #2b6cb0; }
+    .tag-orange { background: #7b341e; color: #fbd38d; border: 1px solid #c05621; }
+    .tag-purple { background: #322659; color: #d6bcfa; border: 1px solid #553c9a; }
+    .footer {
+      max-width: 1100px;
+      margin: 0 auto;
+      padding-top: 24px;
+      border-top: 1px solid #2d3748;
+      font-size: 12px;
+      color: #4a5568;
+      text-align: right;
+    }
+  </style>
+</head>
+<body>
+
+<div class="header">
+  <h1>社内文書検索 AI — システムアーキテクチャ <span class="badge">社外秘</span></h1>
+  <p>情報システム部向け技術説明資料 ／ 2026年12月</p>
+</div>
+
+<!-- ① 全体構成図 -->
+<div class="section">
+  <h2>全体システム構成</h2>
+  <div class="diagram-box">
+    <div class="mermaid">
+flowchart TB
+    subgraph ADMIN["🖥️  管理者（情シス）— 社内ネットワーク"]
+        PDF[("📄 社内PDF\n就業規則 / 経費 / セキュリティ\nリモートワーク / IT入門")]
+        PY["Python 取り込みスクリプト\nsrc/ingest_embed.py"]
+    end
+
+    subgraph VOYAGE_ZONE["☁️  Voyage AI（米国）"]
+        VOYAGE["voyage-multilingual-2\n1024次元ベクトル化"]
+    end
+
+    subgraph SUPABASE_ZONE["☁️  Supabase（ap-northeast-1 東京）"]
+        PG[("PostgreSQL + pgvector\ndocument_chunks テーブル\nsource / text / page / embedding")]
+        RLS["Row Level Security\nread-only public policy"]
+    end
+
+    subgraph VERCEL_ZONE["☁️  Vercel（Serverless / 東京 Edge）"]
+        UI["Next.js チャット UI\napp/page.tsx"]
+        API["API Route\napp/api/chat/route.ts\nmaxDuration = 30s"]
+    end
+
+    subgraph ANTHROPIC_ZONE["☁️  Anthropic（米国）"]
+        CLAUDE["Claude Haiku 4.5\nclaude-haiku-4-5-20251001"]
+    end
+
+    USER["👤 社員\nブラウザ"]
+
+    %% 取り込みフロー
+    PDF -->|"pdfminer.six\n350文字チャンク(overlap 70)"| PY
+    PY -->|"Embedding API"| VOYAGE
+    VOYAGE -->|"1024次元ベクトル"| PY
+    PY -->|"upsert_chunk_batch RPC\nService Role Key"| PG
+
+    %% 検索・回答フロー
+    USER -->|"質問 HTTPS"| UI
+    UI -->|"POST /api/chat"| API
+    API -->|"クエリをベクトル化"| VOYAGE
+    VOYAGE -->|"クエリベクトル"| API
+    API -->|"match_chunks RPC\ncosine similarity ≥ 0.3\nTop-4チャンク"| PG
+    PG -->|"関連チャンク返却"| API
+    API -->|"RAGプロンプト"| CLAUDE
+    CLAUDE -->|"回答生成"| API
+    API -->|"SSEストリーム"| USER
+
+    %% スタイル
+    style ADMIN fill:#1a2744,stroke:#3182ce,color:#bee3f8
+    style VOYAGE_ZONE fill:#1a1a2e,stroke:#805ad5,color:#d6bcfa
+    style SUPABASE_ZONE fill:#1a2744,stroke:#38a169,color:#9ae6b4
+    style VERCEL_ZONE fill:#1a1a2e,stroke:#ed8936,color:#fbd38d
+    style ANTHROPIC_ZONE fill:#2d1b1b,stroke:#fc8181,color:#fed7d7
+    style USER fill:#2d3748,stroke:#718096,color:#e2e8f0
+    </div>
+  </div>
+</div>
+
+<!-- ② データフロー詳細 -->
+<div class="section">
+  <h2>データフロー詳細</h2>
+  <div class="diagram-box">
+    <div class="mermaid">
+sequenceDiagram
+    actor 社員 as 👤 社員
+    participant UI as Next.js UI<br/>(Vercel)
+    participant API as API Route<br/>(Vercel Serverless)
+    participant Voyage as Voyage AI
+    participant DB as Supabase<br/>pgvector
+    participant Claude as Claude Haiku
+
+    社員->>UI: 質問入力「有給休暇は何日？」
+    UI->>API: POST /api/chat { question }
+
+    Note over API,Voyage: ① クエリのベクトル化
+    API->>Voyage: Embedding API (voyage-multilingual-2)
+    Voyage-->>API: 1024次元ベクトル
+
+    Note over API,DB: ② 類似チャンク検索
+    API->>DB: match_chunks RPC<br/>cosine similarity ≥ 0.3, Top-4
+    DB-->>API: 関連チャンク × 最大4件<br/>(テキスト + ファイル名 + ページ番号)
+
+    Note over API,Claude: ③ RAG回答生成
+    API->>Claude: システムプロンプト + チャンク + 質問
+    Claude-->>API: 回答テキスト (SSEストリーム)
+
+    Note over API,社員: ④ ストリーミング応答
+    API-->>UI: Server-Sent Events
+    UI-->>社員: 回答 + 参照文書表示
+    </div>
+  </div>
+</div>
+
+<!-- ③ セキュリティ境界 -->
+<div class="section">
+  <h2>セキュリティ境界</h2>
+  <div class="diagram-box">
+    <div class="mermaid">
+flowchart LR
+    subgraph BROWSER["🌐 ブラウザ（公開）"]
+        PUB_KEY["NEXT_PUBLIC_SUPABASE_ANON_KEY\n読み取り専用・公開可"]
+        PUB_URL["NEXT_PUBLIC_SUPABASE_URL\n公開可"]
+    end
+
+    subgraph SERVER["🔒 サーバーサイド（非公開）"]
+        ANT_KEY["ANTHROPIC_API_KEY\n🔴 外部非公開"]
+        VOY_KEY["VOYAGE_API_KEY\n🔴 外部非公開"]
+        SB_KEY["SUPABASE_SERVICE_ROLE_KEY\n🔴 外部非公開"]
+        SB_URL["SUPABASE_URL (内部)"]
+        DOMAIN["ALLOWED_EMAIL_DOMAIN\ngmail.com (開発時)"]
+    end
+
+    subgraph SUPABASE_SEC["🛡️ Supabase セキュリティ"]
+        RLS2["Row Level Security\n SELECT のみ許可\n INSERT/UPDATE: RPC経由"]
+        REGION["リージョン: ap-northeast-1\n（東京）"]
+    end
+
+    subgraph VERCEL_SEC["🛡️ Vercel セキュリティ"]
+        ENV_ENC["環境変数 暗号化保存"]
+        HTTPS["HTTPS 強制\nTLS 1.3"]
+        TIMEOUT["Serverless タイムアウト\n30秒上限"]
+    end
+
+    SERVER --> ANT_KEY & VOY_KEY & SB_KEY
+    BROWSER -.->|"アクセス不可"| ANT_KEY
+    BROWSER -.->|"アクセス不可"| VOY_KEY
+
+    style BROWSER fill:#1a365d,stroke:#2b6cb0,color:#bee3f8
+    style SERVER fill:#2d1b1b,stroke:#c53030,color:#fed7d7
+    style SUPABASE_SEC fill:#1a2744,stroke:#38a169,color:#9ae6b4
+    style VERCEL_SEC fill:#1a1a2e,stroke:#ed8936,color:#fbd38d
+    </div>
+  </div>
+</div>
+
+<!-- ④ コンポーネント一覧 -->
+<div class="section">
+  <h2>コンポーネント & 外部サービス</h2>
+  <div class="info-grid">
+
+    <div class="info-card">
+      <h3>🗄️ Supabase <span class="tag tag-green">東京リージョン</span></h3>
+      <ul>
+        <li>PostgreSQL + pgvector 拡張</li>
+        <li>document_chunks テーブル（約XXX件）</li>
+        <li>match_chunks / upsert_chunk_batch RPC</li>
+        <li>Row Level Security 有効</li>
+        <li>プラン: Free（500MB / 2プロジェクト）</li>
+      </ul>
+    </div>
+
+    <div class="info-card">
+      <h3>⚡ Vercel <span class="tag tag-orange">Hobby プラン</span></h3>
+      <ul>
+        <li>Next.js 15 App Router</li>
+        <li>Serverless Functions (Node.js)</li>
+        <li>SSE ストリーミング対応</li>
+        <li>本番 URL: anken3-rag.vercel.app</li>
+        <li>GitHub main ブランチ自動デプロイ</li>
+      </ul>
+    </div>
+
+    <div class="info-card">
+      <h3>🤖 Anthropic Claude <span class="tag tag-blue">従量課金</span></h3>
+      <ul>
+        <li>モデル: Claude Haiku 4.5</li>
+        <li>入力 $1.00 / 100万トークン</li>
+        <li>出力 $5.00 / 100万トークン</li>
+        <li>1クエリ ≈ 約 2,000 トークン</li>
+        <li>1クエリ ≈ 約 $0.002（約0.3円）</li>
+      </ul>
+    </div>
+
+    <div class="info-card">
+      <h3>🔢 Voyage AI <span class="tag tag-purple">従量課金</span></h3>
+      <ul>
+        <li>モデル: voyage-multilingual-2</li>
+        <li>1,024 次元ベクトル</li>
+        <li>$0.00006 / 1,000 トークン</li>
+        <li>取り込み時のみ費用発生</li>
+        <li>Free: 50M トークン/月</li>
+      </ul>
+    </div>
+
+    <div class="info-card">
+      <h3>📦 技術スタック</h3>
+      <ul>
+        <li>フロントエンド: Next.js 15 / TypeScript</li>
+        <li>スタイル: Tailwind CSS</li>
+        <li>PDF取り込み: Python 3 / pdfminer.six</li>
+        <li>バージョン管理: GitHub (Takuya-11/anken3-rag)</li>
+        <li>Markdown表示: react-markdown</li>
+      </ul>
+    </div>
+
+    <div class="info-card">
+      <h3>🎯 精度指標</h3>
+      <ul>
+        <li>回答精度: 100% (10/10問)</li>
+        <li>「該当なし」正判定: 19/20件</li>
+        <li>応答時間: 全問 10秒以内</li>
+        <li>類似度閾値: 0.30（コサイン類似度）</li>
+        <li>検索上位チャンク数: Top-4</li>
+      </ul>
+    </div>
+
+  </div>
+</div>
+
+<div class="footer">
+  TACUCOMPANY 情報システム部 ／ 社外秘 ／ 2026年12月作成
+</div>
+
+<script>
+  mermaid.initialize({
+    startOnLoad: true,
+    theme: 'dark',
+    themeVariables: {
+      primaryColor: '#1a365d',
+      primaryTextColor: '#bee3f8',
+      primaryBorderColor: '#2b6cb0',
+      lineColor: '#718096',
+      secondaryColor: '#1a2744',
+      tertiaryColor: '#2d3748',
+      background: '#1a202c',
+      mainBkg: '#1a202c',
+      nodeBorder: '#4a5568',
+      clusterBkg: '#171923',
+      titleColor: '#e2e8f0',
+      edgeLabelBackground: '#2d3748',
+      actorBkg: '#2d3748',
+      actorBorder: '#4a5568',
+      actorTextColor: '#e2e8f0',
+      actorLineColor: '#718096',
+      signalColor: '#90cdf4',
+      signalTextColor: '#e2e8f0',
+      sequenceNumberColor: '#1a202c',
+      loopTextColor: '#e2e8f0',
+      noteBkgColor: '#2d3748',
+      noteTextColor: '#e2e8f0',
+      noteBorderColor: '#4a5568',
+      activationBkgColor: '#1a365d',
+      activationBorderColor: '#2b6cb0',
+    },
+    flowchart: {
+      htmlLabels: true,
+      curve: 'basis',
+    },
+    sequence: {
+      diagramMarginX: 50,
+      diagramMarginY: 20,
+      actorMargin: 80,
+      width: 160,
+      height: 65,
+      boxMargin: 10,
+      boxTextMargin: 5,
+      noteMargin: 10,
+      messageMargin: 40,
+    }
+  });
+</script>
+</body>
+</html>
